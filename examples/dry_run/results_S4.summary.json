@@ -1,0 +1,13 @@
+{
+  "requests": 32,
+  "simulated": true,
+  "ttft_s": {
+    "mean": 0.022837093750000002,
+    "p50": 0.0221735,
+    "p95": 0.02368005
+  },
+  "token_hit_rate": 0.8297307546454304,
+  "total_prompt_tokens": 168768,
+  "total_cached_tokens": 140032,
+  "throughput_req_per_s": 0.5989310577946011
+}

@@ -1,0 +1,12 @@
+{
+  "bucket": 80,
+  "gap_tier": "tight",
+  "seed": 11,
+  "sessions": 4,
+  "requests": 32,
+  "ephemeral_tokens_per_turn": 432,
+  "total_prompt_tokens": 168768,
+  "theoretical_cached_tokens": 140032,
+  "theoretical_hit_rate": 0.8297,
+  "sha256": "cccbe8588ed7730fcab99a2aa414c392d5bca2a000e8429f0a79eb15d049cdbd"
+}

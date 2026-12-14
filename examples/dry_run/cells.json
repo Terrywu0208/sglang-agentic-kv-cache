@@ -1,0 +1,38 @@
+[
+  {
+    "arm": "SIM",
+    "bucket": 80,
+    "sessions": 4,
+    "ratio": 0.185,
+    "results": "examples/dry_run/results_S4.jsonl",
+    "events": "examples/dry_run/events_S4.jsonl",
+    "trace": "examples/dry_run/trace_S4.jsonl"
+  },
+  {
+    "arm": "SIM",
+    "bucket": 80,
+    "sessions": 16,
+    "ratio": 0.637,
+    "results": "examples/dry_run/results_S16.jsonl",
+    "events": "examples/dry_run/events_S16.jsonl",
+    "trace": "examples/dry_run/trace_S16.jsonl"
+  },
+  {
+    "arm": "SIM",
+    "bucket": 80,
+    "sessions": 32,
+    "ratio": 1.24,
+    "results": "examples/dry_run/results_S32.jsonl",
+    "events": "examples/dry_run/events_S32.jsonl",
+    "trace": "examples/dry_run/trace_S32.jsonl"
+  },
+  {
+    "arm": "SIM",
+    "bucket": 80,
+    "sessions": 64,
+    "ratio": 2.446,
+    "results": "examples/dry_run/results_S64.jsonl",
+    "events": "examples/dry_run/events_S64.jsonl",
+    "trace": "examples/dry_run/trace_S64.jsonl"
+  }
+]
