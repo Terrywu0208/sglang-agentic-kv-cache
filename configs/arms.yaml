@@ -1,0 +1,64 @@
+# Cache-arm launch configurations (PLAN section 8).
+#
+# VERIFICATION RULE (PLAN Appendix A): a flag counts as existing only when
+# found, in this order, in (1) the pinned version's actual --help output,
+# (2) the pinned version's source code, (3) official documentation.
+# Every flag below that has not yet been through that check on the pinned
+# version is marked `verify_in_w1: true`. Do NOT remove a verify mark
+# without recording the probe output (the W1 notebook does this).
+#
+# Common to all arms: model Qwen/Qwen3-8B-FP8 served WITHOUT an extra
+# --quantization flag (the checkpoint is already FP8; PLAN section 3.4).
+
+common:
+  model: Qwen/Qwen3-8B-FP8
+  host: 127.0.0.1
+  port: 30000
+
+arms:
+  A:
+    description: "L1-only radix cache, no HiCache (the floor; PLAN section 8)"
+    env: {}
+    flags:
+      - {name: "--model-path", value_from: "common.model"}
+      - {name: "--port", value_from: "common.port"}
+    notes: "No hierarchical cache flags at all: absence of L2 is the arm's definition."
+
+  B:
+    description: "HiCache L1+L2, HiRadixCache, default LRU eviction (PLAN section 8)"
+    env: {}
+    flags:
+      - {name: "--model-path", value_from: "common.model"}
+      - {name: "--port", value_from: "common.port"}
+      - {name: "--enable-hierarchical-cache", verify_in_w1: true, source: "PLAN 3.4 / HiCache design docs"}
+      - {name: "--hicache-ratio", value: 2, verify_in_w1: true, source: "PLAN 3.4 (main L2/L1 ratio)"}
+      - {name: "--hicache-write-policy", value: "write_through", verify_in_w1: true, source: "PLAN 3.2 step 4 (locked main write policy)"}
+      - {name: "--hicache-mem-layout", value: "page_first", verify_in_w1: true, source: "PLAN 3.4-era appendix; verify exact accepted values"}
+      - {name: "--hicache-io-backend", value: "kernel", verify_in_w1: true, source: "PLAN 3.4-era appendix; verify exact accepted values"}
+      - {name: "--page-size", value: 64, verify_in_w1: true, source: "PLAN 3.4 (aligned with official HiCache benchmark)"}
+      - {name: "--enable-cache-report", verify_in_w1: true, source: "PLAN 5.5 (per-request cached_tokens)"}
+      - {name: "--enable-metrics", verify_in_w1: true, source: "PLAN 6.1 (aggregate counters)"}
+
+  C:
+    description: "UnifiedRadixCache + HiCache + shipped session-aware eviction (PLAN section 8)"
+    env:
+      # Environment variable named in the plan-era appendix; the pinned
+      # version may use a flag instead. Verify in W1 (Appendix A order).
+      SGLANG_ENABLE_UNIFIED_RADIX_TREE: {value: "1", verify_in_w1: true, source: "PLAN section 8 / session-aware docs"}
+    flags_ref: B
+    extra_flags:
+      - {name: "--enable-session-radix-cache", verify_in_w1: true, source: "PLAN section 2.4 (session-aware radix cache)"}
+
+  D:
+    description: "Arm C with tlru eviction -- the strongest shipped baseline (PLAN sections 2.4, 8)"
+    env_ref: C
+    flags_ref: C
+    extra_flags:
+      - {name: "--radix-eviction-policy", value: "tlru", verify_in_w1: true, source: "PLAN 2.4 (PR #34012; radix eviction policy docs)"}
+
+  CB:
+    description: "Arm C + Increment B (idle-triggered demote patch, PLAN section 9). No launch flag: the increment is a code patch against the pinned version, applied in Week 3; see docs/increment-b-integration.md."
+    env_ref: C
+    flags_ref: C
+    extra_flags: []
+    patch: "policy/demote (Week 3, not a flag)"

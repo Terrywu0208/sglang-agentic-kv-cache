@@ -2,7 +2,7 @@
 
 **Problem in one sentence.** When many agent sessions interleave on one GPU, an idle session's KV cache (the model's saved intermediate results for a conversation prefix) can be evicted from SGLang's two-tier HiCache — L1 in GPU memory, L2 in host memory — before its next turn returns, forcing a full recompute; this project measures exactly where that thrashing starts, attributes every cache miss to a cause, and tests one minimal fix.
 
-**Status: planning.** The full project and experiment plan is written and reviewed (see `PLAN.md` and `REVIEWS.md`). No benchmark code has been written and no measurements have been taken yet. Every performance number in this repository is either a placeholder (`__`) to be filled by measurement, or a number from a cited external source that is explicitly attributed to that source.
+**Status: implementation (pre-Week-1).** The full project and experiment plan is written and reviewed (see `PLAN.md` and `REVIEWS.md`). The planned software now exists and is locally tested: trace generator, open-loop harness (with a simulated backend for dry runs), analysis (hit-rate cuts, knee, M0-M3 attribution), the per-cell experiment runner, and the decoupled Increment-B policy core. **No measurements have been taken yet** -- nothing has run against a real SGLang server or a GPU. Every performance number in this repository is either a placeholder (`__`) to be filled by measurement, a number from a cited external source that is explicitly attributed to that source, or simulated dry-run output that is explicitly marked `simulated` (see `examples/dry_run/` and `docs/TESTING.md` for the honest list of what is verified and what still needs Week 1 on Colab).
 
 ## What this project does
 
@@ -26,40 +26,70 @@
 | Engine | SGLang, one pinned version/commit for the whole project (candidates: 1.0.0 or 0.5.19; decided in Week 1). |
 | Budget | ≈ 28 hours of L4 compute units. The experiment matrix is prioritized against this budget with a pre-written cut order (see `PLAN.md` §10). |
 
-## Repository structure (planned)
+## Repository structure (actual)
 
 ```
 .
 ├── README.md          # this file
 ├── PLAN.md            # the full project & experiment plan (the main document)
 ├── REVIEWS.md         # three rounds of plan review: what was checked, found, and fixed
-├── trace/             # trace generator + frozen trace files (JSONL)        [Week 1]
-├── harness/           # open-loop replay / benchmark harness                 [Week 1]
-├── analysis/          # miss attribution (M0–M3), knee plots, result tables  [Week 2+]
-├── policy/            # idle-demote patch against the pinned SGLang version  [Week 3+]
-├── results/           # per-cell raw logs and summaries (also mirrored to Drive)
-└── worklog.md         # dated engineering log, written as the work happens    [from Week 1]
+├── requirements.txt   # numpy, pyyaml, requests, pytest
+├── configs/
+│   └── arms.yaml      # the four arms' launch flags (+ arm CB), each marked
+│                      #   verified or TODO-verify-in-W1 (PLAN Appendix A)
+├── src/
+│   ├── trace_gen.py   # fixed-seed trace generator + assertions (PLAN 5)
+│   ├── harness.py     # open-loop replay; HTTP backend + simulated dry-run (PLAN 6)
+│   ├── simcache.py    # deterministic two-tier cache simulator (dry runs, policy tests)
+│   ├── analysis.py    # hit-rate cuts, knee finder, M0-M3 attribution (PLAN 6-7)
+│   ├── demote_policy.py # Increment B core logic, decoupled from SGLang (PLAN 9)
+│   └── run_cell.py    # per-cell protocol: GPU check, fingerprint, restart,
+│                      #   warmup, runs, median/variation aggregation (PLAN 7.1)
+├── tests/             # pytest suite (see docs/TESTING.md for what is covered)
+├── notebooks/
+│   └── w1_colab.ipynb # Week-1 Colab notebook: GPU check, install order,
+│                      #   fingerprint, four-arm flag probe, S=16 smoke cell
+├── docs/
+│   ├── TESTING.md             # what was actually run locally, and what is not verified yet
+│   └── increment-b-integration.md # how the policy attaches to pinned SGLang (W3)
+├── examples/
+│   └── dry_run/       # simulated end-to-end outputs (marked simulated; NOT measurements)
+└── results/           # per-cell outputs at run time (gitignored; also mirrored to Drive)
 ```
 
-Directories marked with a week do not exist yet; they are created when that phase starts.
+Still to come, by the plan's own schedule: the frozen Week-1 trace files and
+environment fingerprint (produced by the W1 notebook on Colab), the Week-3
+patch that attaches `src/demote_policy.py` to the pinned SGLang source
+(gated by the symbol probe in `docs/increment-b-integration.md`), and the
+worklog (started when Week 1 runs).
 
-## How to reproduce (placeholder — finalized in Week 5)
+## How to reproduce
+
+Local pipeline check (no GPU, no server -- simulated backend, outputs marked `simulated`):
+
+```bash
+pip install -r requirements.txt
+python -m pytest tests/ -q
+python -m src.run_cell run --arm B --bucket 80 --sessions 16 --runs 3 \
+    --mode dry-run --results-root results/
+```
+
+Formal measurement (Week 1+, on Colab with an L4 -- see `notebooks/w1_colab.ipynb`):
 
 ```bash
 # 1. Verify the GPU is an NVIDIA L4 (formal numbers are L4-only)
 nvidia-smi
 
-# 2. Install the pinned environment (exact commands land in Week 1)
-#    pip install sglang==<pinned version>   # + pip freeze snapshot in env/
+# 2. Generate the frozen trace (fixed seed)
+python -m src.trace_gen --bucket 80 --sessions 16 --seed <frozen seed> --out trace.jsonl
 
-# 3. Regenerate the frozen trace (fixed seed)
-#    python trace/gen_trace.py --seed <frozen seed> --out trace/frozen/
+# 3. Run one experiment cell end to end (GPU check -> fingerprint -> server
+#    restart -> warmup discarded -> replay -> immediate persistence -> median)
+python -m src.run_cell run --arm <A|B|C|D|CB> --bucket 80 --sessions <S> \
+    --mode formal --trace trace.jsonl --results-root results/
 
-# 4. Run one experiment cell end to end (restart server -> warmup -> replay -> save)
-#    python harness/run_cell.py --arm <A|B|C|D> --bucket 80 --sessions <S>
-
-# 5. Rebuild the headline tables and plots from raw results
-#    python analysis/summarize.py --results results/
+# 4. Rebuild the result tables and knee data from raw results
+python -m src.analysis --cells cells.json --out-md results.md --out-csv knee.csv
 ```
 
 The Week-5 completion criterion is that the headline numbers reproduce from these commands within ±10% in a fresh session.
@@ -68,3 +98,5 @@ The Week-5 completion criterion is that the headline numbers reproduce from thes
 
 - [`PLAN.md`](PLAN.md) — problem statement, related work with full citations, system architecture and request lifecycle, capacity model, trace design, measurement methodology, experiment matrix and per-cell protocol, baselines, the policy increment design, risks and cut order, the 5-week timeline with weekly unaided holdouts, completion criteria, resume bullet drafts, and the decisions deferred to Week-1 evidence.
 - [`REVIEWS.md`](REVIEWS.md) — the record of the three review rounds this plan went through before being finalized: factual/consistency review, experiment-design review, and English/readability review, with the findings and fixes of each round.
+- [`docs/TESTING.md`](docs/TESTING.md) — what was actually run locally (test suite, dry-run sweeps), the outputs, and the honest list of what can only be verified in Week 1 on Colab.
+- [`docs/increment-b-integration.md`](docs/increment-b-integration.md) — the Week-3 integration design for attaching the demote policy to the pinned SGLang source, including the unverified-symbol probe list.
