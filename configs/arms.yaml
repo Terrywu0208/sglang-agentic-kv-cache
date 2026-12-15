@@ -7,6 +7,11 @@
 # version is marked `verify_in_w1: true`. Do NOT remove a verify mark
 # without recording the probe output (the W1 notebook does this).
 #
+# W1 PROBE DONE 2026-12-14 on the pinned version (SGLang 1.0.0, actual
+# --help output; full record in docs/w1-findings.md): the marks were
+# removed ONLY from flags whose existence (and, where noted, values)
+# that probe established. Everything else keeps its mark.
+#
 # Common to all arms: model Qwen/Qwen3-8B-FP8 served WITHOUT an extra
 # --quantization flag (the checkpoint is already FP8; PLAN section 3.4).
 
@@ -30,10 +35,10 @@ arms:
     flags:
       - {name: "--model-path", value_from: "common.model"}
       - {name: "--port", value_from: "common.port"}
-      - {name: "--enable-hierarchical-cache", verify_in_w1: true, source: "PLAN 3.4 / HiCache design docs"}
-      - {name: "--hicache-ratio", value: 2, verify_in_w1: true, source: "PLAN 3.4 (main L2/L1 ratio)"}
-      - {name: "--hicache-write-policy", value: "write_through", verify_in_w1: true, source: "PLAN 3.2 step 4 (locked main write policy)"}
-      - {name: "--hicache-mem-layout", value: "page_first", verify_in_w1: true, source: "PLAN 3.4-era appendix; verify exact accepted values"}
+      - {name: "--enable-hierarchical-cache", source: "VERIFIED 2026-12-14: exists in 1.0.0 --help (alias --enable-hicache)"}
+      - {name: "--hicache-ratio", value: 2, source: "VERIFIED 2026-12-14: exists in 1.0.0 --help; PLAN 3.4 (main L2/L1 ratio)"}
+      - {name: "--hicache-write-policy", value: "write_through", verify_in_w1: true, source: "PLAN 3.2 step 4 (locked main write policy); flag exists, accepted values not yet probed"}
+      - {name: "--hicache-mem-layout", value: "page_first", source: "VERIFIED 2026-12-14: choices are {layer_first,page_first,page_first_direct,page_unified}"}
       - {name: "--hicache-io-backend", value: "kernel", verify_in_w1: true, source: "PLAN 3.4-era appendix; verify exact accepted values"}
       - {name: "--page-size", value: 64, verify_in_w1: true, source: "PLAN 3.4 (aligned with official HiCache benchmark)"}
       - {name: "--enable-cache-report", verify_in_w1: true, source: "PLAN 5.5 (per-request cached_tokens)"}
@@ -44,17 +49,17 @@ arms:
     env:
       # Environment variable named in the plan-era appendix; the pinned
       # version may use a flag instead. Verify in W1 (Appendix A order).
-      SGLANG_ENABLE_UNIFIED_RADIX_TREE: {value: "1", verify_in_w1: true, source: "PLAN section 8 / session-aware docs"}
+      SGLANG_ENABLE_UNIFIED_RADIX_TREE: {value: "1", verify_in_w1: true, source: "PLAN section 8 / session-aware docs. W1 probe 2026-12-14: NO --enable-unified-radix flag exists in 1.0.0 --help; how UnifiedRadixCache is selected is still open (source check, PLAN Appendix A step 2) — see docs/w1-findings.md"}
     flags_ref: B
     extra_flags:
-      - {name: "--enable-session-radix-cache", verify_in_w1: true, source: "PLAN section 2.4 (session-aware radix cache)"}
+      - {name: "--enable-session-radix-cache", source: "VERIFIED 2026-12-14: exists in 1.0.0 --help; tracks per-session refs on UnifiedRadixCache entries, eviction prefers ended sessions (soft protection)"}
 
   D:
     description: "Arm C with tlru eviction -- the strongest shipped baseline (PLAN sections 2.4, 8)"
     env_ref: C
     flags_ref: C
     extra_flags:
-      - {name: "--radix-eviction-policy", value: "tlru", verify_in_w1: true, source: "PLAN 2.4 (PR #34012; radix eviction policy docs)"}
+      - {name: "--radix-eviction-policy", value: "tlru", source: "VERIFIED 2026-12-14: 1.0.0 choices are {lru,lfu,slru,priority,tlru,joint_lru,state_cost}; tlru params via --radix-eviction-policy-config"}
 
   CB:
     description: "Arm C + Increment B (idle-triggered demote patch, PLAN section 9). No launch flag: the increment is a code patch against the pinned version, applied in Week 3; see docs/increment-b-integration.md."
