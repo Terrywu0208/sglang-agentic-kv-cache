@@ -1,0 +1,21 @@
+# Environment compatibility patch — Colab only, NOT part of any experiment arm.
+#
+# Stock SGLang 1.0.0 crashes on Google Colab when HiCache is enabled:
+# sglang/srt/mem_cache/host_memory.py, available_host_memory_bytes(),
+# catches only (OSError, RuntimeError) around the cgroup headroom probe,
+# but on Colab /proc/self/cgroup is "0::/../../jupyter-children" and
+# _cgroup_memory_headroom() raises ValueError("Cannot resolve cgroup
+# memory path: /../../jupyter-children"), which escapes and kills the
+# server before it can fall back to psutil-based sizing.
+#
+# Fix: also catch ValueError so the documented psutil fallback runs.
+# This changes ONLY host-memory budget probing (how much host RAM the
+# process believes it may use). It does not touch any cache, eviction,
+# or scheduling logic. Applied to the installed site-packages copy in
+# every Colab session before any HiCache arm runs; recorded here and in
+# docs/w1-findings.md so every published number can disclose it.
+#
+# File: sglang/srt/mem_cache/host_memory.py (line ~198 in 1.0.0)
+
+-        except (OSError, RuntimeError) as exc:
++        except (OSError, RuntimeError, ValueError) as exc:

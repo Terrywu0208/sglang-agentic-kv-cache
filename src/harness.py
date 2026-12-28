@@ -109,13 +109,18 @@ def _run_one_http(base_url: str, req: dict, timeout_s: float) -> dict:
         "stream": True,
         "stream_options": {"include_usage": True},
         # SGLang session tagging (PLAN section 2.4): top-level session_id.
-        # VERIFY in Week 1 against the pinned version (Appendix A).
+        # VERIFIED in 1.0.0 source (entrypoints/openai/protocol.py).
         "session_id": req["session_id"],
+        # VERIFIED in 1.0.0 source (protocol.py SglExt; serving_chat.py):
+        # makes streamed chunks carry sglext.cached_tokens_details with
+        # the per-tier split {device, host} that M0-M3 attribution needs.
+        "return_cached_tokens_details": True,
     }
     start = time.perf_counter()
     first_token_at: float | None = None
     token_times: list[float] = []
     usage: dict = {}
+    tier_split: dict = {}
     try:
         with requests.post(url, json=payload, stream=True, timeout=timeout_s) as resp:
             resp.raise_for_status()
@@ -128,6 +133,9 @@ def _run_one_http(base_url: str, req: dict, timeout_s: float) -> dict:
                 chunk = json.loads(data)
                 if chunk.get("usage"):
                     usage = chunk["usage"]
+                sglext = chunk.get("sglext") or {}
+                if isinstance(sglext, dict) and sglext.get("cached_tokens_details"):
+                    tier_split = sglext["cached_tokens_details"]
                 choices = chunk.get("choices") or []
                 if choices and (choices[0].get("delta") or {}).get("content"):
                     now = time.perf_counter()
@@ -161,8 +169,10 @@ def _run_one_http(base_url: str, req: dict, timeout_s: float) -> dict:
         "prompt_tokens": prompt_tokens,
         "cached_tokens": cached,
         "cached_source": cached_source,
-        "l1_hits": None,
-        "l2_hits": None,
+        # Per-tier split from sglext.cached_tokens_details (server-reported);
+        # stays None when the server did not return it (never estimated).
+        "l1_hits": int(tier_split["device"]) if tier_split.get("device") is not None else None,
+        "l2_hits": int(tier_split["host"]) if tier_split.get("host") is not None else None,
         "first_appearance_tokens": req["prompt_tokens"] - req["theoretical_cached_tokens"],
         "theoretical_cached_tokens": req["theoretical_cached_tokens"],
         "ttft_s": round(first_token_at - start, 6),

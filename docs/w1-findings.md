@@ -89,11 +89,49 @@ model applies. HiCache is not a separate cache class either —
 - The old `RadixCache`/`HiRadixCache` classes still exist in the tree
   but are not the default selection path in 1.0.0.
 
+## D1 and D3 — serving session results (2026-12-27/28, L4, 1.0.0)
+
+**D1 RESOLVED: Qwen3-8B-FP8 serves successfully on the L4.** No
+`--quantization` flag (checkpoint is natively FP8). Two identical
+3,280-token prompts both returned HTTP 200; the second was served with
+3,279 of 3,280 prompt tokens from cache (`cached_tokens_details:
+{device: 3279, host: 0}`). The 3B BF16 fallback is not needed.
+
+**D3 RESOLVED: actual capacities on this setup** (from server startup
+logs, quoted in the session record):
+
+- L1 (device) KV pool: **44,332 tokens**, K 3.04 GB + V 3.04 GB =
+  6.08 GB. KV cache dtype is **bf16** (the FP8 checkpoint still uses a
+  bf16 KV cache by default in 1.0.0). `max_total_num_tokens=44332`,
+  `context_len=40960`.
+- L2 (host) KV pool at `--hicache-ratio 2`: **88,665 tokens**,
+  13.07 GB host memory (≈2.0× the device pool in tokens).
+- Combined L1+L2 = **132,997 tokens**. With the locked trace shape
+  (final-turn core 6,464 tokens/session), the working-set ratio is
+  `S × 6,464 / 132,997 ≈ S / 20.6`: the combined capacity holds about
+  20 full sessions; the device tier alone about 6.8. The S sweep
+  (4–64) therefore brackets the knee on both sides.
+
+**Environment bug found (disclosed): stock 1.0.0 HiCache crashes on
+Colab.** `available_host_memory_bytes()` does not catch the
+`ValueError` raised when Colab's cgroup path
+(`0::/../../jupyter-children`) cannot be resolved, so the server dies
+before its psutil fallback. The session applied a one-line environment
+patch (also catch `ValueError`) to the installed library copy; the
+patch touches only host-memory budget probing, no cache logic, and is
+saved in `patches/colab-host-memory-cgroup.patch`. All HiCache numbers
+in this project are produced with that patch applied and disclose it.
+(Also noted: `--hicache-mem-size` does not exist in 1.0.0; the flag is
+`--hicache-size`.)
+
+**Smoke-test caveat:** the two-request test exercised only the device
+tier (second request hit L1; host cached tokens stayed 0). Exercising
+L2 requires eviction pressure, which is what the W2 sweep does.
+
 ## Still open after this probe (honest list)
 - Accepted values of `--hicache-write-policy` and `--hicache-io-backend`,
   and the existence of `--page-size`, `--enable-cache-report`,
   `--enable-metrics`, were not individually probed in this session;
   their `verify_in_w1: true` marks stay until checked.
-- No server was launched and no model was served in W1 probing so far:
-  the FP8 path (decision D1) and the capacity calibration (D3) are
-  still open and require a serving session on L4.
+- ~~No server launched / D1 / D3 open~~ — resolved by the serving
+  session recorded above (2026-12-27/28).
