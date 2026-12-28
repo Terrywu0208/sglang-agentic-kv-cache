@@ -70,17 +70,26 @@ Other HiCache flags present (23 blocks mention hicache/hierarchical):
 - **Arm D** (tlru): `--radix-eviction-policy tlru` is a real choice in
   1.0.0. Verified at flag level.
 
-## Still open after this probe (honest list)
+## Resolved 2026-12-27 — how UnifiedRadixCache is selected (source check)
 
-- **How UnifiedRadixCache itself is selected in 1.0.0.** There is NO
-  `--enable-unified-radix-cache` flag; the string "UnifiedRadixCache"
-  appears only inside descriptions (of `--enable-session-radix-cache`
-  and the unified-cache external linker). Whether the session flag
-  implies the unified tree, or selection happens elsewhere (e.g.
-  `--enable-unified-memory`, which is a different feature — a shared
-  memory pool), must be settled in the pinned source (Appendix A step 2)
-  before arm C/D runs. The `SGLANG_ENABLE_UNIFIED_RADIX_TREE` env var
-  in `configs/arms.yaml` remains **unverified**.
+Checked in the pinned 1.0.0 wheel source (`sglang/srt/mem_cache/registry.py`,
+Appendix A step 2). **UnifiedRadixCache is the default tree cache in
+1.0.0**: `default_radix_cache_factory` falls through to
+`create_unified_radix_cache(ctx)` unless LMCache, FlexKV, or a pure-SWA
+model applies. HiCache is not a separate cache class either —
+`create_unified_radix_cache` calls `cache.init_hicache(...)` when
+`--enable-hierarchical-cache` is set. Consequences:
+
+- No enable flag or env var is needed for the unified tree; the
+  `SGLANG_ENABLE_UNIFIED_RADIX_TREE` env var in `configs/arms.yaml`
+  was removed (it does not exist in 1.0.0).
+- Arm definitions simplify: A = default unified tree, no HiCache;
+  B = A + `--enable-hierarchical-cache` (LRU default); C = B +
+  `--enable-session-radix-cache`; D = C + `--radix-eviction-policy tlru`.
+- The old `RadixCache`/`HiRadixCache` classes still exist in the tree
+  but are not the default selection path in 1.0.0.
+
+## Still open after this probe (honest list)
 - Accepted values of `--hicache-write-policy` and `--hicache-io-backend`,
   and the existence of `--page-size`, `--enable-cache-report`,
   `--enable-metrics`, were not individually probed in this session;
