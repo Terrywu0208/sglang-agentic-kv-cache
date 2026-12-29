@@ -190,12 +190,19 @@ def classify_miss(records: list[dict], events: list[dict] | None,
             late_tokens = min(sum(e.get("tokens", 0) for e in late), pool)
     premature = premature_eviction(events, trace_map, records)
     recomputed = pool  # M2(+M3) tokens are the recomputed reusable tokens
+    # Shares are taken over the CLASSIFIED total, not the server-derived
+    # denominator: the two can differ by ~1% (server counts include
+    # template-prefix hits and page-granularity effects the trace does
+    # not model), which otherwise makes shares sum to slightly over 1.
+    classified = m0 + m1 + pool
+    share_base = classified if classified else denom
     out = {
         "denominator_not_from_l1": denom,
+        "classified_total": classified,
         "M0": m0, "M1": m1,
         "shares": {
-            "M0": (m0 / denom) if denom else None,
-            "M1": (m1 / denom) if denom else None,
+            "M0": (m0 / share_base) if share_base else None,
+            "M1": (m1 / share_base) if share_base else None,
         },
         "premature_evicted_tokens": premature,
         "premature_share_of_recomputed": (premature / recomputed) if recomputed else None,
@@ -204,15 +211,15 @@ def classify_miss(records: list[dict], events: list[dict] | None,
         out["M2"] = pool - late_tokens
         out["M3"] = late_tokens
         out["m3_merged"] = False
-        out["shares"]["M2"] = (pool - late_tokens) / denom if denom else None
-        out["shares"]["M3"] = late_tokens / denom if denom else None
+        out["shares"]["M2"] = (pool - late_tokens) / share_base if share_base else None
+        out["shares"]["M3"] = late_tokens / share_base if share_base else None
         out["note"] = "M3 separated from load-back late/fail events."
     else:
         out["M2"] = None
         out["M3"] = None
         out["M2M3_merged"] = pool
         out["m3_merged"] = True
-        out["shares"]["M2M3_merged"] = pool / denom if denom else None
+        out["shares"]["M2M3_merged"] = pool / share_base if share_base else None
         out["note"] = ("M3 cannot be separated with the available signals; "
                       "M2+M3 are reported merged (PLAN section 6.3 fallback; "
                       "the missing transfer-failure signal is upstream issue #35808).")
