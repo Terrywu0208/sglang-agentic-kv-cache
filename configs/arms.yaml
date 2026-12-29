@@ -64,6 +64,7 @@ arms:
     flags_ref: C
     extra_flags:
       - {name: "--radix-eviction-policy", value: "tlru", source: "VERIFIED 2026-12-14: 1.0.0 choices are {lru,lfu,slru,priority,tlru,joint_lru,state_cost}; tlru params via --radix-eviction-policy-config"}
+      - {name: "--radix-eviction-policy-config", value: '{"threshold": 2048, "next_prompt_estimate": 1024}', source: "REQUIRED - VERIFIED 2026-12-29 the hard way: without it both params default to 0 and 1.0.0's kv_cache_hook raises 'tlru needs threshold greater than next_prompt_estimate ... otherwise T-LRU is exactly LRU', killing every arm D cell at startup. Semantics from 1.0.0 evict_policy.py TLRUStrategy: a conversation of history L only has to keep L + Q_hat - threshold tokens cached; the tail beyond is TEL-safe (evicted first). Values are workload-derived and disclosed: next_prompt_estimate 1024 ~ one turn of new tokens (448 core + ~536 ephemeral); threshold 2048 = recompute budget of ~2 turns of new content, chosen so tlru is actually active on this trace (with threshold >= max history + Q_hat nothing would ever be TEL-safe and D would silently equal C)."}
 
   CB:
     description: "Arm C + Increment B (idle-triggered demote patch, PLAN section 9). No launch flag: the increment is a code patch against the pinned version, applied in Week 3; see docs/increment-b-integration.md."
