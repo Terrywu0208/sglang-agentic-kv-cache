@@ -168,10 +168,18 @@ def classify_miss(records: list[dict], events: list[dict] | None,
         first_app = r.get("first_appearance_tokens")
         if first_app is None:
             first_app = r["prompt_tokens"] - r.get("theoretical_cached_tokens", 0)
-        denom += r["prompt_tokens"] - l1
+        # Accounting in TRACE token units when the fields exist: the
+        # server's prompt_tokens additionally counts chat-template tokens
+        # (~20/request) that the trace does not model; using the server
+        # total here would leak them into the M2+M3 pool.
+        if r.get("theoretical_cached_tokens") is not None:
+            prompt_units = first_app + r["theoretical_cached_tokens"]
+        else:
+            prompt_units = r["prompt_tokens"]
+        denom += prompt_units - l1
         m0 += first_app
         m1 += l2
-        reusable_missed = (r["prompt_tokens"] - first_app) - l1 - l2
+        reusable_missed = (prompt_units - first_app) - l1 - l2
         pool += max(reusable_missed, 0)
     late_tokens = 0
     separable = False

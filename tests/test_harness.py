@@ -57,3 +57,16 @@ def test_http_unreachable_fails_loudly():
     with pytest.raises(harness.HarnessError):
         harness.run_http(trace_as_dicts(trace), "http://127.0.0.1:59999",
                          timeout_s=2)
+
+
+def test_assert_server_cached_guard():
+    from src.harness import assert_server_cached, HarnessError
+    good = [{"request_id": "r1", "cached_source": "server"}]
+    assert_server_cached(good)  # must not raise
+    bad = [{"request_id": "r2", "cached_source": "segment_map_estimate"}]
+    try:
+        assert_server_cached(bad)
+    except HarnessError:
+        pass
+    else:
+        raise AssertionError("guard did not fire on estimated records")

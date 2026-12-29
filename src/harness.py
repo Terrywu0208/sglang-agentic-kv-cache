@@ -186,6 +186,22 @@ def _run_one_http(base_url: str, req: dict, timeout_s: float) -> dict:
     }
 
 
+def assert_server_cached(records: list[dict]) -> None:
+    """Formal-mode guard: every record's cached-token count must come
+    from the server. A single estimated record invalidates the cell —
+    this guard exists because arm A's first screening batch silently
+    fell back to theoretical estimates when the server was launched
+    without --enable-cache-report (docs/w2-calibration.md)."""
+    bad = [r["request_id"] for r in records
+           if r.get("cached_source") != "server"]
+    if bad:
+        raise HarnessError(
+            f"{len(bad)}/{len(records)} records have no server-reported "
+            f"cached-token count (first: {bad[0]}). The server was "
+            "probably launched without --enable-cache-report. Estimated "
+            "records are not formal evidence; fix the launch flags.")
+
+
 def run_http(trace: list[dict], base_url: str, concurrency: int = 16,
              timeout_s: float = 600.0) -> list[dict]:
     # Fail fast and clearly if the server is not there (no fabricated data).

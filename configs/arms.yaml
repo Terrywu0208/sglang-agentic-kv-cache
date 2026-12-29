@@ -27,7 +27,9 @@ arms:
     flags:
       - {name: "--model-path", value_from: "common.model"}
       - {name: "--port", value_from: "common.port"}
-    notes: "No hierarchical cache flags at all: absence of L2 is the arm's definition."
+      - {name: "--enable-cache-report", source: "VERIFIED 2026-12-28: without it the server returns NO cached-token counts and the harness falls back to theoretical estimates (arm A screening batch 1 was invalidated by exactly this; see docs/w2-calibration.md). Reporting only — no cache behavior change."}
+      - {name: "--enable-metrics", source: "VERIFIED 2026-12-28: arm B server launched with it in 1.0.0"}
+    notes: "No hierarchical cache flags at all: absence of L2 is the arm's definition. Cache-report/metrics flags are measurement plumbing, present in every arm."
 
   B:
     description: "HiCache L1+L2, HiRadixCache, default LRU eviction (PLAN section 8)"

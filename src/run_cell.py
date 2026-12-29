@@ -229,6 +229,8 @@ def run_once(arm: str, bucket: int, sessions: int, run_idx: int, mode: str,
             base = "http://127.0.0.1:30000"
             harness.run_http(harness.load_trace(warm_path), base)  # discarded
             records = harness.run_http(trace, base)
+            if mode == "formal":
+                harness.assert_server_cached(records)
             events = []
             summary = harness.summarize(records, simulated=False)
         finally:
