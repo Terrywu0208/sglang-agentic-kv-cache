@@ -303,6 +303,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--results-root", default="results")
     r.add_argument("--l1-tokens", type=int, default=44332)
     r.add_argument("--l2-tokens", type=int, default=88665)
+    r.add_argument("--tokenizer", default="Qwen/Qwen3-8B",
+                   help="HF tokenizer for real-token trace sizing in formal "
+                        "mode (default Qwen/Qwen3-8B); 'none' = word-count "
+                        "accounting (not allowed for formal runs)")
     a = sub.add_parser("aggregate")
     a.add_argument("--arm", required=True)
     a.add_argument("--bucket", type=int, default=80)
@@ -319,7 +323,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.trace:
         trace_path = Path(args.trace)
     else:
-        trace = trace_gen.build_trace(bucket=args.bucket, sessions=args.sessions)
+        token_counter = None
+        if args.tokenizer != "none":
+            from transformers import AutoTokenizer
+            tok = AutoTokenizer.from_pretrained(args.tokenizer)
+            token_counter = lambda text: len(tok(text, add_special_tokens=False)["input_ids"])  # noqa: E731
+        elif args.mode == "formal":
+            raise SystemExit("formal runs require real-token trace sizing "
+                             "(--tokenizer); word-count traces are not "
+                             "formal evidence")
+        trace = trace_gen.build_trace(bucket=args.bucket, sessions=args.sessions,
+                                      token_counter=token_counter)
         trace_path = results_root / "_traces" / f"trace_b{args.bucket}_S{args.sessions}.jsonl"
         trace_gen.write_trace(trace, trace_path)
     for k in range(1, args.runs + 1):

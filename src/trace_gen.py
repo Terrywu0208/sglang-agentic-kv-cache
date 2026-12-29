@@ -121,6 +121,44 @@ def gen_text(rng: random.Random, n_tokens: int, flavour: str) -> str:
     return text
 
 
+def fit_text_to_tokens(rng: random.Random, text: str, target: int,
+                       counter) -> tuple[str, int]:
+    """Grow/shrink pseudo-text until the REAL tokenizer counts ~target.
+
+    Pseudo-words average ~1.7 real tokens each, so word-count accounting
+    (used when no tokenizer is available, e.g. unit tests) overstates the
+    real prompt length by ~70%. Formal runs pass a real counter (Qwen3
+    tokenizer) and every segment is fitted: bulk-adjust by estimated
+    words, then word-by-word. Returns (text, real_count) with
+    |real_count - target| <= 4; the segment records the REAL count, so
+    all downstream accounting is in real tokens.
+    """
+    words = text.split()
+    n = counter(text)
+    guard = 0
+    while n < target - 4 and guard < 200:
+        guard += 1
+        add = max(1, int((target - n) / 1.6))
+        extra = [rng.choice(VOCAB) for _ in range(add)]
+        extra[-1] = extra[-1] + "."
+        words.extend(extra)
+        n = counter(" ".join(words))
+    while n > target + 4 and guard < 400:
+        guard += 1
+        drop = max(1, int((n - target) / 1.6))
+        words = words[:-drop]
+        n = counter(" ".join(words))
+    while n < target and guard < 800:
+        guard += 1
+        words.append(rng.choice(VOCAB))
+        n = counter(" ".join(words))
+    while n > target and guard < 1200:
+        guard += 1
+        words = words[:-1]
+        n = counter(" ".join(words))
+    return " ".join(words), n
+
+
 # --------------------------------------------------------------------------
 # Segment / trace construction
 # --------------------------------------------------------------------------
@@ -178,6 +216,7 @@ class Trace:
     seed: int = 1234
     sessions: int = 0
     ephemeral_tokens: int = 0  # solved per-turn ephemeral size (turns 1..7)
+    real_tokens: bool = False  # True when sized with the real tokenizer
 
     @property
     def theoretical_hit_rate(self) -> float:
@@ -195,6 +234,7 @@ class Trace:
             "sessions": self.sessions,
             "requests": len(self.requests),
             "ephemeral_tokens_per_turn": self.ephemeral_tokens,
+            "real_tokens": self.real_tokens,
             "total_prompt_tokens": total,
             "theoretical_cached_tokens": cached,
             "theoretical_hit_rate": round(self.theoretical_hit_rate, 4),
@@ -210,7 +250,19 @@ def trace_hash(trace: Trace) -> str:
     return h.hexdigest()
 
 
-def _core_segments(rng: random.Random, session_idx: int) -> list[list[Segment]]:
+def _make_segment(rng: random.Random, kind: str, seg_id: str, target: int,
+                  flavour: str, token_counter=None) -> Segment:
+    """Create a segment; with a real token counter, fit text to the target
+    in REAL tokens and record the real size (see fit_text_to_tokens)."""
+    text = gen_text(rng, target, flavour)
+    if token_counter is None:
+        return Segment(kind, seg_id, target, text)
+    text, real = fit_text_to_tokens(rng, text, target, token_counter)
+    return Segment(kind, seg_id, real, text)
+
+
+def _core_segments(rng: random.Random, session_idx: int,
+                   token_counter=None) -> list[list[Segment]]:
     """Per-turn core appends for one session: turn 1 = task, turns 2-8 = growth.
 
     Returns a list indexed by turn (1-based via [turn-1]) of the segment that
@@ -218,8 +270,8 @@ def _core_segments(rng: random.Random, session_idx: int) -> list[list[Segment]]:
     """
     appends: list[list[Segment]] = []
     # Turn 1: private task segment (256 tokens).
-    appends.append([Segment("core", f"s{session_idx}-core1", TASK_TOKENS,
-                            gen_text(rng, TASK_TOKENS, "task"))])
+    appends.append([_make_segment(rng, "core", f"s{session_idx}-core1",
+                                  TASK_TOKENS, "task", token_counter)])
     # Turns 2..8: assistant 128 + tool 256 + user 64 = 448, split jittered
     # deterministically while the total stays exactly 448 (PLAN 5.2 jitter).
     for turn in range(2, TURNS_PER_SESSION + 1):
@@ -228,9 +280,9 @@ def _core_segments(rng: random.Random, session_idx: int) -> list[list[Segment]]:
         t = 256 + jitter // 3
         u = TURN_GROWTH_TOKENS - a - t
         segs = [
-            Segment("core", f"s{session_idx}-core{turn}a", a, gen_text(rng, a, "assistant")),
-            Segment("core", f"s{session_idx}-core{turn}t", t, gen_text(rng, t, "tool")),
-            Segment("core", f"s{session_idx}-core{turn}u", u, gen_text(rng, u, "user")),
+            _make_segment(rng, "core", f"s{session_idx}-core{turn}a", a, "assistant", token_counter),
+            _make_segment(rng, "core", f"s{session_idx}-core{turn}t", t, "tool", token_counter),
+            _make_segment(rng, "core", f"s{session_idx}-core{turn}u", u, "user", token_counter),
         ]
         appends.append(segs)
     return appends
@@ -285,21 +337,26 @@ def solve_ephemeral(bucket: int, sessions: int) -> int:
 
 
 def build_trace(bucket: int = 80, sessions: int = 16, gap_tier: str = "tight",
-                seed: int = 1234) -> Trace:
+                seed: int = 1234, token_counter=None) -> Trace:
+    """Build the locked trace. ``token_counter`` (text -> int) is the REAL
+    tokenizer counter for formal runs; None keeps word-count accounting
+    (unit tests / offline). With a counter, segment sizes are real tokens
+    and trace.real_tokens is True."""
     if bucket not in BUCKET_TARGETS:
         raise ValueError(f"unknown bucket {bucket}")
     if gap_tier not in GAP_TIERS:
         raise ValueError(f"unknown gap tier {gap_tier}")
     rng = random.Random(seed)
-    trace = Trace(bucket=bucket, gap_tier=gap_tier, seed=seed, sessions=sessions)
+    trace = Trace(bucket=bucket, gap_tier=gap_tier, seed=seed, sessions=sessions,
+                  real_tokens=token_counter is not None)
 
     if bucket == 0:
         # Negative control (PLAN 5.3): every request fresh and unrelated.
         for s in range(sessions):
             for turn in range(1, TURNS_PER_SESSION + 1):
                 size = SHARED_TOKENS + TASK_TOKENS + (turn - 1) * TURN_GROWTH_TOKENS
-                seg = Segment("fresh", f"s{s}-fresh{turn}", size,
-                              gen_text(rng, size, "task"))
+                seg = _make_segment(rng, "fresh", f"s{s}-fresh{turn}", size,
+                                    "task", token_counter)
                 trace.requests.append(TraceRequest(
                     request_id=f"s{s}-t{turn}", session_id=f"s{s}", turn_idx=turn,
                     prompt=seg.text, segments=[seg]))
@@ -311,9 +368,11 @@ def build_trace(bucket: int = 80, sessions: int = 16, gap_tier: str = "tight",
     ephemeral = solve_ephemeral(bucket, sessions)
     trace.ephemeral_tokens = ephemeral
 
-    shared_seg = Segment("shared", "shared", shared_size,
-                         gen_text(rng, shared_size, "system"))
-    per_session_appends = [_core_segments(random.Random(seed * 1000 + s), s)
+    shared_seg = _make_segment(rng, "shared", "shared", shared_size,
+                               "system", token_counter)
+    shared_size = shared_seg.size  # real fitted size (== target in word mode)
+    per_session_appends = [_core_segments(random.Random(seed * 1000 + s), s,
+                                          token_counter)
                            for s in range(sessions)]
 
     shared_seen = False
@@ -337,8 +396,8 @@ def build_trace(bucket: int = 80, sessions: int = 16, gap_tier: str = "tight",
                                     first_appearance=(seg in new_core)))
             if ephemeral and turn < TURNS_PER_SESSION:
                 erng = random.Random(seed * 77 + s * 131 + turn)
-                segs.append(Segment("ephemeral", f"s{s}-eph{turn}", ephemeral,
-                                    gen_text(erng, ephemeral, "tool")))
+                segs.append(_make_segment(erng, "ephemeral", f"s{s}-eph{turn}",
+                                          ephemeral, "tool", token_counter))
             prompt = "\n".join(seg.text for seg in segs)
             trace.requests.append(TraceRequest(
                 request_id=f"s{s}-t{turn}", session_id=f"s{s}", turn_idx=turn,
@@ -409,15 +468,20 @@ def _assert_trace(trace: Trace) -> None:
             assert core[:len(prev_core)] == prev_core, \
                 f"{sid} turn {r.turn_idx}: core is not append-only"
             prev_core = core
-            # Turn token counts.
+            # Turn token counts. In real-token mode each segment is fitted
+            # to within +/-4 tokens of its design size, so totals carry a
+            # per-segment tolerance; word mode stays exact.
             if trace.bucket != 0:
                 shared = SHARED_TOKENS if trace.bucket == 80 else SHARED_TOKENS_50
                 core_total = sum(sz for _, sz in core)
-                assert core_total == TASK_TOKENS + (r.turn_idx - 1) * TURN_GROWTH_TOKENS
+                design = TASK_TOKENS + (r.turn_idx - 1) * TURN_GROWTH_TOKENS
+                tol = 4 * len(core) if trace.real_tokens else 0
+                assert abs(core_total - design) <= tol, \
+                    f"{sid} turn {r.turn_idx}: core {core_total} vs design {design}"
                 if r.turn_idx == TURNS_PER_SESSION:
-                    assert shared + core_total == shared + TASK_TOKENS + 7 * TURN_GROWTH_TOKENS
                     if trace.bucket == 80:
-                        assert shared + core_total == FINAL_TURN_CORE_TOKENS == 6464
+                        assert abs(shared + core_total - FINAL_TURN_CORE_TOKENS) <= 4 * (len(core) + 1), \
+                            f"final-turn core {shared + core_total} vs {FINAL_TURN_CORE_TOKENS}"
         # Private segments genuinely differ across sessions is checked below.
     if trace.bucket != 0:
         task_texts = {}

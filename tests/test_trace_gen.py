@@ -89,3 +89,16 @@ def test_no_repeated_char_filler():
     words = text.split()
     # vocabulary is rich: most words distinct in the shared prefix sample
     assert len(set(words)) > 200
+
+
+def test_real_token_counter_mode():
+    # Fake "real" tokenizer: every word counts as exactly 2 tokens, so
+    # fitted segments must land within +/-4 of HALF the design word size
+    # in words, and record real (doubled) sizes.
+    counter = lambda t: 2 * len(t.split())  # noqa: E731
+    trace = build_trace(bucket=80, sessions=4, token_counter=counter)
+    assert trace.real_tokens is True
+    final = [r for r in trace.requests if r.turn_idx == 8][0]
+    assert abs(final.prompt_tokens - 6464) <= 4 * 23
+    rate = trace.theoretical_hit_rate
+    assert abs(rate - 0.80) <= 0.03

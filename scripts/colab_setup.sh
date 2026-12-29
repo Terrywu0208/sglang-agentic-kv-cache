@@ -7,7 +7,7 @@
 # 1.0.0 HiCache crashes on Colab.
 set -euo pipefail
 
-nvidia-smi | head -12
+nvidia-smi | head -12 || true  # pipefail + head SIGPIPE would kill the script
 GPU=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)
 if [[ "$GPU" != *"L4"* ]]; then
   echo "STOP: allocated GPU is '$GPU', formal numbers are L4-only." >&2
